@@ -70,10 +70,44 @@ function explain(report){
  node(box,'p',practiceRuns.length===paths&&ages.length?'The age question was tried with '+ages.join(', ')+'. This run did not check whether ages outside the approved limits are rejected. Blank mandatory answers and Back navigation also need separate tests.':'The conclusions cover only the recorded steps. Any unvisited branches and untried responses still need separate checks.');
 }
 
+
+function findingAdvice(run, finding){
+ const text=finding.replace(/^Page \d+ · /,'');
+ let m=text.match(/^(.+?) — missing answer option: (.+)$/)||text.match(/^(.+?) · High · Expected option "(.+)" was not matched/);
+ if(m){
+  const [,id,option]=m,q=run.source?.find(q=>q.id===id);
+  const impact=/brand/i.test(q?.question||'')?' Buyers of that brand may choose another response, so its share could be understated.':' Respondents who need that choice may have to give an inaccurate answer.';
+  return ['The approved choices for '+id+' include “'+option+'”. The tester could not match it among the displayed choices.'+impact,
+   'Compare the choices shown for '+id+' with the workbook. If “'+option+'” is absent, restore it in its approved position and rerun this path.'];
+ }
+ m=text.match(/Browser field accepted (.+?) despite (.+?)\. Verify/);
+ if(m)return ['The field allowed '+m[1]+' even though the approved rule says “'+m[2]+'”. The survey may still reject it when the respondent clicks Next.',
+ 'Try '+m[1]+' and click Next on the test survey. If it advances, enforce the approved limit and show an error. Retest the invalid value and the nearest valid value.'];
+ if(text.includes('Unexpected labels:'))return ['The tester found displayed labels outside the approved answer list. An extra choice could change how responses are counted.','Compare these labels with the answer choices on the page. Remove unapproved choices; if the text is a heading or instruction, mark the observation as a false positive.'];
+ if(text.includes('different order'))return ['The displayed choices matched the approved labels but appeared in a different sequence. That can change how respondents interpret a scale.','Check whether the questionnaire permits randomisation. If the order is fixed, restore the approved sequence and rerun this question.'];
+ if(text.includes('Required status'))return ['The workbook marks this question as mandatory, but the tester could not detect a required marker on its control. Whether a blank answer can pass is still unknown.','Leave the question blank and click Next. If the survey advances, require an answer and display a clear prompt. If it already blocks progress, check the accessible required marker.'];
+ if(text.includes('displayed contrary to'))return ['The recorded answers did not satisfy the approved display condition, yet the follow-up question appeared. Respondents may see a question that does not apply to them.','Check the display condition against the triggering answer in the trace. Correct the condition if confirmed, then test both a qualifying and a nonqualifying answer.'];
+ if(/^High · Expected .+ after /.test(text)||text.startsWith('Unexpected ending:'))return ['The destination observed after the recorded answer differed from the expected destination. A respondent could miss required questions or continue past a screen-out.','Replay the recorded answer, check its destination against the routing rule, and correct the skip or end setting if the mismatch repeats.'];
+ if(text.includes('extends beyond the viewport'))return ['The page was wider than the browser window. Some text or controls may require sideways scrolling.','Inspect the page at the tested width. Wrap long labels or resize the overflowing control, then rerun at the same width.'];
+ if(text.startsWith('AI suggestion'))return ['The displayed wording differed from the source, and the wording check suggested a possible match. A difference in meaning still needs human confirmation.','Compare the two quoted questions. If they ask different things, restore the approved wording and retest; if they mean the same thing, record that decision.'];
+ if(text.startsWith('Unmatched question:')||text.includes('wording did not match'))return ['The tester could not link the displayed wording to an approved question. The wording may have changed, the question may be extra, or the tester may have missed the match.','Find the displayed question in the workbook. Restore changed wording, review any extra question, or record a false positive if the wording already matches.'];
+ return ['The comparison recorded the discrepancy above on this path. Its underlying cause needs confirmation from the recorded steps.','Replay this path and compare the observed page with the approved question and rule. Correct the confirmed difference and repeat the same test.'];
+}
+function appendAdvice(line,run,finding){
+ const [reason,fix]=findingAdvice(run,finding);
+ for(const [label,value] of [['Why this was flagged',reason],['How to improve it',fix]]){
+ const p=document.createElement('p'),strong=document.createElement('strong');strong.textContent=label; p.append(strong,document.createElement('br'),document.createTextNode(value));line.append(p);
+ }
+}
+
 function render(){const report=$('report');$('results').hidden=!runs.length;report.replaceChildren();explain(report);const visited=new Set(),issues=new Set();for(const r of runs){for(const f of r.findings){if(f.startsWith('Visited:'))f.slice(8).split(',').map(id=>id.trim()).filter(Boolean).forEach(id=>visited.add(id));else if(!/^(Ending:|Stop:|Unverified:)/.test(f))issues.add(f)}}$('metrics').innerHTML='<span><b>'+runs.length+'</b>Recorded paths</span><span><b>'+issues.size+'</b>Distinct findings</span>'+(visited.size?'<span><b>'+visited.size+'</b>Questions visited</span>':'');for(const r of runs){
  const block=document.createElement('article');block.innerHTML='<h3>'+esc(r.path)+'</h3><small>'+esc(r.time)+' · '+esc(r.site)+'</small>';const list=document.createElement('ul');
  for(const [index,f] of r.findings.entries()){let line=document.createElement('li');line.textContent=f;
- if(!/^(Visited:|Ending:|Stop:|Unverified:)/.test(f)){const select=document.createElement('select');select.setAttribute('aria-label','Reviewer decision');for(const v of ['Pending review','Accepted','False positive'])select.add(new Option(v,v));r.review??={};select.value=r.review[index]?.decision||'Pending review';const note=document.createElement('input');note.placeholder='Reviewer comment';note.setAttribute('aria-label','Reviewer comment');note.value=r.review[index]?.comment||'';const update=()=>{r.review[index]={decision:select.value,comment:note.value}};note.oninput=update;select.onchange=()=>{update();$('explanation')?.remove();explain(report)};line.append(document.createElement('br'),select,note)}list.append(line)}block.append(list);
+ if(!/^(Visited:|Ending:|Stop:|Unverified:)/.test(f)){appendAdvice(line,r,f);const select=document.createElement('select');select.setAttribute('aria-label','Reviewer decision');for(const v of ['Pending review','Accepted','False positive'])select.add(new Option(v,v));r.review??={};select.value=r.review[index]?.decision||'Pending review';const note=document.createElement('input');note.placeholder='Reviewer comment';note.setAttribute('aria-label','Reviewer comment');note.value=r.review[index]?.comment||'';const update=()=>{r.review[index]={decision:select.value,comment:note.value}};note.oninput=update;select.onchange=()=>{update();$('explanation')?.remove();explain(report)};line.append(document.createElement('br'),select,note)}list.append(line)}block.append(list);
+ if(!r.findings.some(f=>! /^(Visited:|Ending:|Stop:|Unverified:)/.test(f))){
+ const note=document.createElement('p');
+ note.textContent=r.practiceSteps&&r.end===r.expectedEnd?'No issue was flagged on this path. '+(r.path==='Screen out'&&r.practiceSteps.length===1?'Answering No ended the survey after the screening question, as expected.':'The path reached its expected ending and the recorded comparisons raised no findings.'):'No discrepancy was recorded in the checks performed. Check the stopping point and any unverified questions before drawing a conclusion.';
+ block.append(note);}
  let d=document.createElement('details');d.innerHTML='<summary>Steps and evidence</summary><pre>'+esc(r.text)+'</pre>';for(const [i,p] of (r.pictures||[]).entries()){if(!/^data:image\/jpeg;base64,/.test(p))continue;let img=document.createElement('img');img.src=p;img.alt='Page '+(i+1);img.style.maxWidth='100%';d.append(img)}block.append(d);report.append(block)}}
 let encoder;
 $('semantic').onclick=async()=>{const button=$('semantic');button.disabled=true;try{
